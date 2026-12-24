@@ -69,7 +69,7 @@ export async function createSalesOrder(orgId: string, actorId: string | null, in
   if (validProducts.length !== productIds.length) return { error: "Producto no encontrado" as const };
 
   const number = data.number ?? `PV-${Date.now().toString(36).toUpperCase()}-${randomBytes(2).toString("hex").toUpperCase()}`;
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const [order] = await tx.insert(salesOrders).values({
       orgId, number, partnerId: data.partnerId ?? null, warehouseId: data.warehouseId ?? null,
     }).returning();
@@ -83,18 +83,24 @@ export async function createSalesOrder(orgId: string, actorId: string | null, in
     }))).returning();
     await logAudit(tx, orgId, actorId, "sales_order.create", "sales_order", order.id, null, { order, items });
 
-    // Create notification and trigger webhook
-    await notifyOrderCreated(orgId, number, "sale");
-    await triggerWebhook(orgId, WebhookEvents.ORDER_CREATED, {
-      orderId: order.id,
-      orderNumber: number,
-      type: "sale",
-      itemCount: items.length,
-      totalValue: items.reduce((sum, item) => sum + Number(item.quantity) * Number(item.unitPrice), 0),
-    });
-
     return { order, items };
   });
+
+  // Efectos secundarios tras el commit: si fallan no revierten el pedido
+  await notifyOrderCreated(orgId, number, "sale");
+  try {
+    await triggerWebhook(orgId, WebhookEvents.ORDER_CREATED, {
+      orderId: result.order.id,
+      orderNumber: number,
+      type: "sale",
+      itemCount: result.items.length,
+      totalValue: result.items.reduce((sum, item) => sum + Number(item.quantity) * Number(item.unitPrice), 0),
+    });
+  } catch (err) {
+    console.error("[sales] webhook dispatch failed:", err);
+  }
+
+  return result;
 }
 
 export async function setSalesOrderStatus(

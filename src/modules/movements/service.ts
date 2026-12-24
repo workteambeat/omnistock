@@ -52,7 +52,7 @@ export async function applyMovement(
   const key = keyOf(input);
 
   try {
-    return await db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       const [org] = await tx.select({ allowNegativeStock: organizations.allowNegativeStock })
         .from(organizations).where(eq(organizations.id, orgId)).limit(1);
       if (!org) throw new StockError("Organización no encontrada");
@@ -156,22 +156,33 @@ export async function applyMovement(
       await logAudit(tx, orgId, actorId, "movement.create", "movement", row.id, null, {
         type: input.type, productId: key.productId, warehouseId: key.warehouseId, quantity,
       });
+
+      return {
+        row,
+        productName: product.name,
+        productMinStock: Number(product.minStock),
+        previousStock: Number(current?.quantity ?? 0),
+      };
+    });
+
+    // Efectos secundarios tras el commit: si fallan no revierten el movimiento
+    const { row, productName, productMinStock, previousStock } = result;
+    const newStock = isInbound(input.type) ? previousStock + quantity : previousStock - quantity;
+    try {
       await invalidateOrgCache(orgId);
 
-      // Trigger webhook for stock movement
+      // Webhook for stock movement
       await triggerWebhook(orgId, WebhookEvents.STOCK_MOVEMENT, {
         movementId: row.id,
         type: input.type,
         productId: key.productId,
         warehouseId: key.warehouseId,
         quantity,
-        previousStock: current?.quantity ?? 0,
-        newStock: isInbound(input.type)
-          ? Number(current?.quantity ?? 0) + quantity
-          : Number(current?.quantity ?? 0) - quantity,
+        previousStock,
+        newStock,
       });
 
-      // Publish SSE events for real-time updates
+      // SSE events for real-time updates
       await publishEvent(orgId, 'movements', 'movement_created', {
         movementId: row.id,
         type: input.type,
@@ -182,26 +193,22 @@ export async function applyMovement(
       await publishEvent(orgId, 'stock', 'stock_updated', {
         productId: key.productId,
         warehouseId: key.warehouseId,
-        newStock: isInbound(input.type)
-          ? Number(current?.quantity ?? 0) + quantity
-          : Number(current?.quantity ?? 0) - quantity,
+        newStock,
         change: isInbound(input.type) ? quantity : -quantity,
       });
       await publishEvent(orgId, 'dashboard', 'dashboard_updated', {});
 
       // Check stock levels and create notifications
-      const newStock = isInbound(input.type)
-        ? Number(current?.quantity ?? 0) + quantity
-        : Number(current?.quantity ?? 0) - quantity;
-
       if (newStock <= 0 && isOutbound(input.type)) {
-        await notifyStockOut(orgId, product.name);
-      } else if (Number(product.minStock) > 0 && newStock < Number(product.minStock) && isOutbound(input.type)) {
-        await notifyStockLow(orgId, product.name, newStock, Number(product.minStock));
+        await notifyStockOut(orgId, productName);
+      } else if (productMinStock > 0 && newStock < productMinStock && isOutbound(input.type)) {
+        await notifyStockLow(orgId, productName, newStock, productMinStock);
       }
+    } catch (sideEffectError) {
+      console.error("[movements] post-commit side effects failed:", sideEffectError);
+    }
 
-      return { row };
-    });
+    return { row };
   } catch (error) {
     if (error instanceof StockError) return { error: error.message };
     throw error;

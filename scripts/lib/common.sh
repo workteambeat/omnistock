@@ -172,10 +172,9 @@ wait_health() {
 
 # --- Help Header -------------------------------------------------------------
 help_header() {
-  cat <<'USO'
-Uso: $0 [opciones]
-  -h, --help    Muestra esta ayuda
-USO
+  local caller
+  caller="$(basename "${BASH_SOURCE[1]:-$0}")"
+  printf 'Uso: %s [opciones]\n' "$caller"
 }
 
 # --- Cross-platform helpers --------------------------------------------------

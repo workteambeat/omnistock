@@ -61,7 +61,7 @@ export async function createTransfer(orgId: string, actorId: string | null, inpu
   if (validProducts.length !== productIds.length) return { error: "Producto no encontrado" as const };
 
   const number = data.number ?? `TR-${Date.now().toString(36).toUpperCase()}-${randomBytes(2).toString("hex").toUpperCase()}`;
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const [transfer] = await tx.insert(transfers).values({
       orgId, number, fromWarehouseId: data.fromWarehouseId, toWarehouseId: data.toWarehouseId,
     }).returning();
@@ -74,17 +74,23 @@ export async function createTransfer(orgId: string, actorId: string | null, inpu
     }))).returning();
     await logAudit(tx, orgId, actorId, "transfer.create", "transfer", transfer.id, null, { transfer, items });
 
-    // Trigger webhook for transfer creation
+    return { transfer, items };
+  });
+
+  // Disparar webhook tras el commit (fuera de la transacción)
+  try {
     await triggerWebhook(orgId, WebhookEvents.TRANSFER_CREATED, {
-      transferId: transfer.id,
+      transferId: result.transfer.id,
       transferNumber: number,
       fromWarehouseId: data.fromWarehouseId,
       toWarehouseId: data.toWarehouseId,
-      itemCount: items.length,
+      itemCount: result.items.length,
     });
+  } catch (err) {
+    console.error("[transfers] webhook dispatch failed:", err);
+  }
 
-    return { transfer, items };
-  });
+  return result;
 }
 
 async function setStatus(

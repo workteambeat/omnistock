@@ -52,7 +52,7 @@ COMPOSE=(docker compose --env-file "$ROOT_DIR/.env" -f docker/docker-compose.yml
 
 # --- Dry Run -----------------------------------------------------------------
 if (( DRY )); then
-  local down_args=("down" "-v" "--remove-orphans")
+  down_args=("down" "-v" "--remove-orphans")
   (( REMOVE_IMAGES )) && down_args+=("--rmi" "local")
   log "Simulación (--dry-run): ${COMPOSE[@]} ${down_args[*]}"
   [[ -f "$DOCKER_CREATED" ]] && log "Archivos del manifiesto: $(tr '\n' ' ' < "$DOCKER_CREATED")"
@@ -67,7 +67,7 @@ if (( ! YES )); then
 fi
 
 # --- Docker Down -------------------------------------------------------------
-local down_args=("down" "-v" "--remove-orphans")
+down_args=("down" "-v" "--remove-orphans")
 (( REMOVE_IMAGES )) && down_args+=("--rmi" "local")
 
 start_spinner "Deteniendo y eliminando recursos de Docker"

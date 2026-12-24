@@ -19,6 +19,13 @@ x-healthcheck: &healthcheck
   retries: 3
   start_period: 20s
 
+x-db-healthcheck: &db-healthcheck
+  test: ["CMD-SHELL", "pg_isready -U omnistock -d omnistock"]
+  interval: 5s
+  timeout: 3s
+  retries: 10
+  start_period: 10s
+
 services:
   app:
     build:
@@ -73,13 +80,22 @@ services:
       target: dev
     image: omnistock/app:dev
     working_dir: /app
-    command: sh -c "npm ci && npm run db:migrate && npm run dev -p 3000"
+    command: >
+      sh -c "
+        echo 'Waiting for database...' &&
+        until pg_isready -h db -U omnistock -d omnistock; do sleep 2; done &&
+        echo 'Database ready. Running migrations...' &&
+        npm run db:migrate &&
+        echo 'Starting dev server...' &&
+        exec npm run dev -- -p 3000
+      "
     ports:
       - "${PORT:-3000}:3000"
       - "9229:9229"
     environment:
       <<: *common-env
       NODE_ENV: development
+      WATCHPACK_POLLING: "true"
     volumes:
       - ..:/app
       - /app/node_modules
@@ -109,10 +125,7 @@ services:
       - ./init-scripts:/docker-entrypoint-initdb.d:ro
       - ./backups:/backups
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U omnistock -d omnistock"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+      <<: *db-healthcheck
     deploy:
       resources:
         limits:
@@ -126,9 +139,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-    # Backup cron (optional - uncomment to enable daily backups)
-    # command: |
-    #   postgres -c "log_statement=all" -c "log_destination=stderr"
 
   redis:
     image: redis:7-alpine
@@ -211,7 +221,6 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # Optional: Nginx reverse proxy for production
   nginx:
     image: nginx:alpine
     ports:
@@ -233,7 +242,6 @@ services:
           cpus: "0.1"
           memory: 32M
 
-  # Optional: Prometheus metrics
   prometheus:
     image: prom/prometheus:latest
     ports:
@@ -249,7 +257,6 @@ services:
     profiles: ["prod", "monitoring"]
     restart: unless-stopped
 
-  # Optional: Grafana dashboards
   grafana:
     image: grafana/grafana:latest
     ports:

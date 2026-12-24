@@ -55,6 +55,7 @@
     "@types/ioredis": "^4.28.10",
     "bullmq": "^5.20.0",
     "chart.js": "^4.4.0",
+    "decor-kit": "file:../../skiss/decor-kit",
     "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",
     "idb": "^8.0.0",

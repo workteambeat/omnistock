@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  output: "standalone",
+  serverExternalPackages: ["pino", "pino-pretty"],
   experimental: {
     optimizePackageImports: ["@radix-ui/react-icons", "lucide-react"],
   },

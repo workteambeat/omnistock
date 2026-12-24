@@ -13,11 +13,16 @@ PORT_ARG=""
 VERBOSE=0
 SKIP_DEPS=0
 HEALTH_TIMEOUT=60
+MODE=prod        # prod | dev
+BUILD=auto       # auto | always | never
 
 # --- Usage -------------------------------------------------------------------
 usage() {
   help_header
   cat <<'USO'
+  --dev            Modo desarrollo (npm run dev, hot reload). No compila.
+  --build          Fuerza compilación de producción (npm run build) antes de arrancar
+  --no-build       Omite la compilación aunque falte .next/BUILD_ID
   --seed           Carga datos demo después de migrar
   --port N         Puerto HTTP (por defecto 3000; si está ocupado se busca el siguiente libre)
   --detach         Arranca en segundo plano y guarda PID y logs en .run/
@@ -26,12 +31,18 @@ usage() {
   --verbose        Salida detallada con timestamps (LOG_LEVEL=debug)
   --health-timeout N  Segundos para esperar healthcheck (por defecto 60)
   -h, --help       Muestra esta ayuda
+
+  Por defecto (sin --dev): modo producción local. Compila automáticamente si
+  falta .next/BUILD_ID (usa --build para forzar o --no-build para omitir).
 USO
 }
 
 # --- Parse Arguments ---------------------------------------------------------
 while (($#)); do
   case "$1" in
+    --dev) MODE=dev ;;
+    --build) BUILD=always ;;
+    --no-build) BUILD=never ;;
     --seed) SEED=1 ;;
     --detach) DETACH=1 ;;
     --reset-db) RESET_DB=1 ;;
@@ -50,10 +61,10 @@ cd "$ROOT_DIR"
 export LOG_FILE="$LOG_DIR/start-$(date +%s).log"
 mkdir -p "$LOG_DIR"
 
-log "Iniciando OmniStock (modo local)"
+log "Iniciando OmniStock (modo local: $MODE)"
 debug "ROOT_DIR=$ROOT_DIR"
 debug "PORT_ARG=$PORT_ARG"
-debug "SEED=$SEED DETACH=$DETACH RESET_DB=$RESET_DB SKIP_DEPS=$SKIP_DEPS"
+debug "MODE=$MODE BUILD=$BUILD SEED=$SEED DETACH=$DETACH RESET_DB=$RESET_DB SKIP_DEPS=$SKIP_DEPS"
 
 # --- Prerequisites -----------------------------------------------------------
 command -v node >/dev/null || fail "node no está instalado"
@@ -126,13 +137,42 @@ if (( SEED )); then
   ok "Datos demo cargados"
 fi
 
+# --- Build (modo producción) -------------------------------------------------
+if [[ "$MODE" == "prod" ]]; then
+  need_build=0
+  case "$BUILD" in
+    always) need_build=1 ;;
+    never)  need_build=0 ;;
+    auto)   [[ ! -f .next/BUILD_ID ]] && need_build=1 ;;
+  esac
+  if (( need_build )); then
+    start_spinner "Compilando para producción (npm run build)"
+    if npm run build; then
+      stop_spinner ok
+      ok "Build completado"
+      manifest_add "$CREATED" ".next" "$(date -Iseconds)"
+    else
+      stop_spinner fail
+      fail "La compilación falló; revisa la salida anterior"
+    fi
+  else
+    log "Usando build existente (.next/BUILD_ID). Usa --build para recompilar."
+  fi
+fi
+
 # --- Start Application -------------------------------------------------------
 export PORT
 
+if [[ "$MODE" == "dev" ]]; then
+  RUN_CMD=(npm run dev)
+else
+  RUN_CMD=(npm run start)
+fi
+
 if (( DETACH )); then
-  start_spinner "Iniciando aplicación en segundo plano"
+  start_spinner "Iniciando aplicación en segundo plano ($MODE)"
   mkdir -p "$LOG_DIR"
-  setsid nohup npm run start > "$LOG_DIR/app.log" 2>&1 &
+  setsid nohup "${RUN_CMD[@]}" > "$LOG_DIR/app.log" 2>&1 &
   APP_PID=$!
   echo "$APP_PID" > "$RUN_DIR/app.pid"
   manifest_add "$CREATED" ".run/app.pid" "$(date -Iseconds)"
@@ -153,7 +193,7 @@ if (( DETACH )); then
   print_summary
 else
   manifest_add "$CREATED" ".next" "$(date -Iseconds)"
-  ok "App en primer plano. Ctrl+C para detener."
+  ok "App en primer plano ($MODE). Ctrl+C para detener."
   print_summary
-  exec npm run start
+  exec "${RUN_CMD[@]}"
 fi

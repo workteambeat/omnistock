@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { generateRequestId } from "@/lib/observability/logger";
+import { generateRequestId } from "@/lib/observability/request-id";
 
 const COOKIE = "omnistock_session";
 
